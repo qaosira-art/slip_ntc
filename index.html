@@ -312,7 +312,11 @@ async function submitSlip() {
     const canvas = await html2canvas(box, {
       scale: 2,
       useCORS: true,
-      backgroundColor: '#fff'
+      backgroundColor: '#fff',
+      onclone: clonedDoc => {
+        const clonedBox = clonedDoc.getElementById('slipBox');
+        if (clonedBox) clonedBox.style.borderColor = 'transparent';
+      }
     });
 
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
