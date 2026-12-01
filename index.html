@@ -2,7 +2,6 @@
 <html lang="th">
 <head>
 <script>
-  // บังคับเปิดในเบราว์เซอร์ภายนอกเมื่อเปิดจากแอป LINE
   if (navigator.userAgent.includes("Line")) {
     const currentUrl = window.location.href;
     if (!currentUrl.includes("openExternalBrowser=1")) {
@@ -66,7 +65,7 @@ th{color:var(--muted);font-weight:500}tbody tr:hover{background:#F7FBFE}
 .m-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
 .x{background:none;border:0;font-size:23px;color:var(--muted)}
 .field{display:grid;gap:5px;margin:10px 0}.field label{font-size:13px;color:var(--muted)}
-.field input{width:100%;font-size:14px}
+.field input,.field select{width:100%;font-size:14px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:#fff}
 @media(max-width:800px){.layout{flex-direction:column}aside{width:100%;padding:12px;gap:10px}.brand{padding:0}.room-nav-list{flex-direction:row;max-height:none}.nav-a{white-space:nowrap}main{padding:14px}}
 </style>
 </head>
@@ -124,9 +123,7 @@ th{color:var(--muted);font-weight:500}tbody tr:hover{background:#F7FBFE}
           <div class="tools">
             <input id="sSearch" placeholder="ค้นหา รหัส / ชื่อ / ห้อง">
             <button class="abtn" onclick="openO('singleModal')">+ เพิ่มนักเรียน</button>
-            <label class="btn-o" style="cursor:pointer">นำเข้า Excel
-              <input type="file" id="excelFile" accept=".xlsx,.xls,.csv" hidden onchange="importExcel(event)">
-            </label>
+            <button class="btn-o" onclick="openO('excelModal')">นำเข้า Excel</button>
           </div>
         </div>
         <div class="tbl-wrap">
@@ -149,6 +146,23 @@ th{color:var(--muted);font-weight:500}tbody tr:hover{background:#F7FBFE}
       <button class="btn" type="submit" id="saveStudentBtn">บันทึก</button>
     </form>
   </div>
+
+  <!-- Modal นำเข้า Excel -->
+  <div class="modal" id="excelModal" onclick="if(event.target===this)closeO('excelModal')">
+    <div class="m-box">
+      <div class="m-head"><h3>นำเข้ารายชื่อจาก Excel</h3><button type="button" class="x" onclick="closeO('excelModal')">×</button></div>
+      <div class="field"><label>เลือกไฟล์ Excel (.xlsx, .xls, .csv)</label><input type="file" id="excelFile" accept=".xlsx,.xls,.csv" onchange="handleExcelFileSelect(event)"></div>
+      <div class="field"><label>เลือก Sheet</label><select id="excelSheetSelect"><option value="">-- กรุณาเลือกไฟล์ก่อน --</option></select></div>
+      <div class="field"><label>ระบุรุ่น (ใส่ให้ทุกคนในไฟล์นี้)</label><input id="impGen" placeholder="เช่น 25"></div>
+      <div class="field"><label>ระบุห้อง (ใส่ให้ทุกคนในไฟล์นี้)</label><input id="impRoom" placeholder="เช่น O1/6"></div>
+      <div class="field"><label>คอลัมน์ รหัส (เช่น A)</label><input id="colCode" value="A"></div>
+      <div class="field"><label>คอลัมน์ ชื่อ (เช่น B)</label><input id="colFirstName" value="B"></div>
+      <div class="field"><label>คอลัมน์ นามสกุล (เช่น C)</label><input id="colLastName" value="C"></div>
+      <div class="field"><label>เริ่มต้นแถวที่ (เช่น 2)</label><input type="number" id="startRow" value="2" min="1"></div>
+      <div class="field"><label>สิ้นสุดแถวที่ (เว้นว่างถ้าเอาถึงแถวสุดท้าย)</label><input type="number" id="endRow" placeholder="เช่น 50"></div>
+      <button class="btn" type="button" onclick="processExcelImport()">นำเข้าข้อมูล</button>
+    </div>
+  </div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -166,9 +180,9 @@ let me = null;
 let imgData = null;
 let students = [];
 let editId = null;
-let selectedStuId = null;
 let isAdminMode = false;
 let currentRoomFilter = 'ALL';
+let loadedWorkbook = null;
 
 async function api(body, password = '') {
   const headers = {
@@ -521,41 +535,75 @@ async function deleteStudent(id) {
   }
 }
 
-async function importExcel(event) {
-  const file = event.target.files[0];
-  if (!file) return;
+function colLetterToIndex(str) {
+  let col = str.toUpperCase().trim(), sum = 0;
+  for (let i = 0; i < col.length; i++) { sum *= 26; sum += (col.charCodeAt(i) - 64); }
+  return sum - 1;
+}
 
+async function handleExcelFileSelect(e) {
+  const file = e.target.files[0];
+  if (!file) return;
   try {
     const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, {type:'array'});
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    loadedWorkbook = XLSX.read(buffer, {type:'array'});
+    const select = $('#excelSheetSelect');
+    select.innerHTML = '';
+    loadedWorkbook.SheetNames.forEach(name => {
+      select.innerHTML += `<option value="${esc(name)}">${esc(name)}</option>`;
+    });
+  } catch (err) {
+    toast('อ่านไฟล์ Excel ไม่สำเร็จ');
+  }
+}
+
+async function processExcelImport() {
+  if (!loadedWorkbook) return toast('กรุณาเลือกไฟล์ Excel ก่อน');
+  const sheetName = $('#excelSheetSelect').value;
+  if (!sheetName) return toast('กรุณาเลือก Sheet');
+
+  const generation = $('#impGen').value.trim();
+  const room = $('#impRoom').value.trim();
+  const cCode = colLetterToIndex($('#colCode').value);
+  const cFirstName = colLetterToIndex($('#colFirstName').value);
+  const cLastName = colLetterToIndex($('#colLastName').value);
+  const startRow = Math.max(1, parseInt($('#startRow').value) || 2) - 1;
+  const endRowInput = $('#endRow').value.trim();
+
+  try {
+    const sheet = loadedWorkbook.Sheets[sheetName];
     const rows = XLSX.utils.sheet_to_json(sheet, {header:1, defval:''});
+    const endRow = endRowInput !== '' ? Math.min(parseInt(endRowInput) - 1, rows.length - 1) : rows.length - 1;
 
-    const generation = prompt('ระบุรุ่นของนักเรียนชุดนี้ (เว้นว่างได้)') || '';
-    const room = prompt('ระบุห้องของนักเรียนชุดนี้ (เว้นว่างได้)') || '';
-    const startAt = prompt('แถวเริ่มต้นข้อมูล (ค่าเริ่มต้น 2 หากแถวแรกเป็นหัวตาราง)', '2');
-    const start = Math.max(1, Number(startAt) || 2) - 1;
+    const studentsToAdd = [];
+    for (let i = startRow; i <= endRow; i++) {
+      if (i < 0 || i >= rows.length || !rows[i]) continue;
+      const r = rows[i];
+      const code = String(r[cCode] ?? '').trim();
+      const firstName = String(r[cFirstName] ?? '').trim();
+      const lastName = String(r[cLastName] ?? '').trim();
+      const fullName = `${firstName} ${lastName}`.trim();
 
-    const studentsToAdd = rows.slice(start).map(row => ({
-      code: String(row[0] ?? '').trim(),
-      name: `${String(row[1] ?? '').trim()} ${String(row[2] ?? '').trim()}`.trim(),
-      generation,
-      room
-    })).filter(r => r.code && r.name);
-
-    if (!studentsToAdd.length) {
-      return toast('ไม่พบข้อมูล รหัส/ชื่ออยู่คอลัมน์ A/B/C หรือไม่?');
+      if (code && fullName) {
+        studentsToAdd.push({
+          generation,
+          room,
+          code,
+          name: fullName
+        });
+      }
     }
 
-    const result = await DB.addStudents(studentsToAdd);
-    alert(`นำเข้าสำเร็จ ${result.added} คน` +
-      (result.errors?.length ? `\nรายการที่ไม่สำเร็จ:\n${result.errors.join('\n')}` : ''));
+    if (!studentsToAdd.length) return toast('ไม่พบข้อมูลตามคอลัมน์และแถวที่ระบุ');
 
+    const result = await DB.addStudents(studentsToAdd);
+    alert(`นำเข้าสำเร็จ ${result.added} คน` + (result.errors?.length ? `\nไม่สำเร็จ:\n${result.errors.join('\n')}` : ''));
+    closeO('excelModal');
+    $('#excelFile').value = '';
+    loadedWorkbook = null;
     await renderAdmin();
   } catch (err) {
-    toast(err.message || 'อ่านหรือนำเข้าไฟล์ไม่สำเร็จ');
-  } finally {
-    event.target.value = '';
+    toast(err.message || 'นำเข้าข้อมูลไม่สำเร็จ');
   }
 }
 
