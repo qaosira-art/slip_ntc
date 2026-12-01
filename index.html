@@ -302,19 +302,50 @@ $('#file').onchange = async e => {
 
 async function submitSlip() {
   if (!imgData) return toast('กรุณาเลือกรูปสลิป');
+
   const button = $('#sendBtn');
   button.disabled = true;
   button.textContent = 'กำลังสร้างรูป...';
+
   try {
     const box = $('#slipBox');
-    const canvas = await html2canvas(box, {scale:2, useCORS:true, backgroundColor:'#fff'});
-    const link = document.createElement('a');
-    link.download = `slip_${shortCode(me.code)}_${Date.now()}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
-    toast('ดาวน์โหลดรูปสลิปสำเร็จ');
+    const canvas = await html2canvas(box, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#fff'
+    });
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('สร้างไฟล์รูปไม่สำเร็จ');
+
+    const filename = `slip_${shortCode(me.code)}_${Date.now()}.png`;
+    const file = new File([blob], filename, { type: 'image/png' });
+
+    if (
+      navigator.share &&
+      navigator.canShare &&
+      navigator.canShare({ files: [file] })
+    ) {
+      await navigator.share({
+        files: [file],
+        title: 'สลิป'
+      });
+      toast('แชร์รูปแล้ว หากต้องการเก็บในคลังรูป ให้เลือก “บันทึกรูปภาพ”');
+    } else {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('สั่งดาวน์โหลดแล้ว ลองตรวจในแอปไฟล์');
+    }
   } catch (err) {
-    toast(err.message || 'สร้างรูปไม่สำเร็จ');
+    if (err.name !== 'AbortError') {
+      toast(err.message || 'สร้างรูปไม่สำเร็จ');
+    }
   } finally {
     button.disabled = false;
     button.textContent = 'Download';
